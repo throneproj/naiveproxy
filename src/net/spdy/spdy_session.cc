@@ -592,6 +592,7 @@ int SpdyStreamRequest::StartRequest(
 
   type_ = type;
   session_ = session;
+  ++session_->pending_stream_requests_;
   url_ = SimplifyUrlForRequest(url);
   priority_ = priority;
   socket_tag_ = socket_tag;
@@ -680,6 +681,10 @@ void SpdyStreamRequest::OnRequestCompleteFailure(int rv) {
 
 void SpdyStreamRequest::Reset() {
   type_ = SPDY_BIDIRECTIONAL_STREAM;
+  if (session_) {
+    --session_->pending_stream_requests_;
+    session_->MaybeCloseWhenIdle();
+  }
   session_.reset();
   stream_.reset();
   url_ = GURL();
@@ -1356,6 +1361,18 @@ void SpdySession::CloseSessionOnError(Error err,
                                       bool force_send_go_away) {
   DCHECK_LT(err, ERR_IO_PENDING);
   DoDrainSession(err, description, force_send_go_away);
+}
+
+void SpdySession::CloseWhenIdle() {
+  close_when_idle_ = true;
+  MaybeCloseWhenIdle();
+}
+
+void SpdySession::MaybeCloseWhenIdle() {
+  if (close_when_idle_ && IsAvailable() && !is_active() &&
+      pending_stream_requests_ == 0) {
+    DoDrainSession(ERR_CONNECTION_CLOSED, "Closing idle connection.");
+  }
 }
 
 void SpdySession::MakeUnavailable(Error error) {
@@ -2675,6 +2692,7 @@ void SpdySession::DeleteStream(std::unique_ptr<SpdyStream> stream, int status) {
 
   if (availability_state_ == STATE_AVAILABLE) {
     ProcessPendingStreamRequests();
+    MaybeCloseWhenIdle();
   }
 }
 

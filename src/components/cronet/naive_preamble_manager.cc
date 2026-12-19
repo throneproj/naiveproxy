@@ -30,6 +30,7 @@
 #include "net/quic/quic_session_key.h"
 #include "net/quic/quic_session_pool.h"
 #include "net/spdy/spdy_http_utils.h"
+#include "net/spdy/spdy_session.h"
 #include "net/spdy/spdy_session_key.h"
 #include "net/spdy/spdy_session_pool.h"
 #include "net/tools/naive/preamble_getter.h"
@@ -252,6 +253,18 @@ class BidirectionalStreamPreambleTransport
   net::SocketTag socket_tag_;
 };
 
+net::SpdySessionKey MakeSpdySessionKey(
+    const NaivePreambleManager::SlotKey& key,
+    const net::NetworkAnonymizationKey& nak) {
+  return net::SpdySessionKey(
+      net::HostPortPair::FromSchemeHostPort(key.origin),
+      net::PRIVACY_MODE_DISABLED, net::ProxyChain::Direct(),
+      net::SessionUsage::kDestination, key.socket_tag, nak,
+      net::SecureDnsPolicy::kAllow,
+      /*disable_cert_verification_network_fetches=*/false,
+      net::handles::kInvalidNetworkHandle);
+}
+
 void RotateSlotKeys(net::NetworkIsolationKey* out_nik,
                     net::NetworkAnonymizationKey* out_nak) {
   net::SchemefulSite transient_site;
@@ -292,10 +305,10 @@ NaivePreambleManager::Slot::~Slot() = default;
 
 // static
 base::TimeDelta NaivePreambleManager::DefaultTunnelTimeout() {
-#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
-  return base::Seconds(600);
+#if BUILDFLAG(IS_ANDROID)
+  return base::Minutes(10);
 #else
-  return base::Seconds(1800);
+  return base::Minutes(30);
 #endif
 }
 
@@ -376,6 +389,15 @@ int NaivePreambleManager::Acquire(const SlotKey& key,
     *out_nik = slot.nik;
     *out_nak = slot.nak;
     return net::OK;
+  }
+
+  if (!key.force_quic && !slot.nak.IsEmpty() && now >= slot.deadline) {
+    if (auto session = session_->spdy_session_pool()->FindAvailableSession(
+            MakeSpdySessionKey(key, slot.nak),
+            /*enable_ip_based_pooling_for_h2=*/false, /*is_websocket=*/false,
+            net_log_)) {
+      session->CloseWhenIdle();
+    }
   }
 
   RotateSlotKeys(&slot.nik, &slot.nak);
@@ -495,15 +517,8 @@ bool NaivePreambleManager::HasAvailableSession(
     return session_->quic_session_pool()->CanUseExistingSession(quic_key,
                                                                 key.origin);
   }
-  net::SpdySessionKey spdy_key(
-      net::HostPortPair::FromSchemeHostPort(key.origin),
-      net::PRIVACY_MODE_DISABLED, net::ProxyChain::Direct(),
-      net::SessionUsage::kDestination, key.socket_tag, nak,
-      net::SecureDnsPolicy::kAllow,
-      /*disable_cert_verification_network_fetches=*/false,
-      net::handles::kInvalidNetworkHandle);
   if (session_->spdy_session_pool()->FindAvailableSession(
-          spdy_key, /*enable_ip_based_pooling_for_h2=*/true,
+          MakeSpdySessionKey(key, nak), /*enable_ip_based_pooling_for_h2=*/true,
           /*is_websocket=*/false, net_log_)) {
     return true;
   }

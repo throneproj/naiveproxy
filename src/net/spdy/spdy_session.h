@@ -542,6 +542,8 @@ class NET_EXPORT SpdySession
                            const std::string& description,
                            bool force_send_go_away = false);
 
+  void CloseWhenIdle();
+
   // Mark this session as unavailable, meaning that it will not be used to
   // service new streams. Unlike when a GOAWAY frame is received, this function
   // will not close any streams.
@@ -731,6 +733,8 @@ class NET_EXPORT SpdySession
   // was closed). Processes as many pending stream requests as
   // possible.
   void ProcessPendingStreamRequests();
+
+  void MaybeCloseWhenIdle();
 
   // Close the stream pointed to by the given iterator. Note that that
   // stream may hold the last reference to the session.
@@ -1091,6 +1095,9 @@ class NET_EXPORT SpdySession
   scoped_refptr<IOBuffer> read_buffer_;
 
   spdy::SpdyStreamId stream_hi_water_mark_;  // The next stream id to use.
+
+  size_t pending_stream_requests_ = 0;
+  bool close_when_idle_ = false;
 
   // Queue, for each priority, of pending stream requests that have
   // not yet been satisfied.

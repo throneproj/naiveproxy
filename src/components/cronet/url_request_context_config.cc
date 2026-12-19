@@ -466,8 +466,8 @@ void URLRequestContextConfig::SetContextConfigExperimentalOptions() {
       const base::DictValue& args = naive_preamble_value->GetDict();
       naive_preamble_enabled =
           args.FindBool(kNaivePreambleEnable).value_or(false);
-      if (std::optional<int> tunnel_timeout_ms =
-              args.FindInt(kNaivePreambleTunnelTimeoutMs);
+      if (std::optional<double> tunnel_timeout_ms =
+              args.FindDouble(kNaivePreambleTunnelTimeoutMs);
           tunnel_timeout_ms.has_value() && *tunnel_timeout_ms > 0) {
         naive_preamble_tunnel_timeout = base::Milliseconds(*tunnel_timeout_ms);
       }
